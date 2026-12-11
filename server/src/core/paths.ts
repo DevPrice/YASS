@@ -147,6 +147,11 @@ export function yargSettingsPath(yargDataDir: string): string {
   return join(yargDataDir, 'settings.json')
 }
 
+/** The player's source icon overrides. See `sourceIcons.ts`. */
+export function customIconsDir(yargDataDir: string): string {
+  return join(yargDataDir, 'custom', 'icons')
+}
+
 /**
  * One spelling of a directory, for comparing two of them.
  *

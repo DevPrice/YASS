@@ -24,7 +24,7 @@ toolchain. Each step exists because of a specific failure:
    `index.json` files whole — so all 240 source *names* resolve exactly as in
    the app — and carries only `base/` icons. An `extra/` source renders its real
    name with no glyph, which is the same graceful path `resolveSource` already
-   takes for an unknown id.
+   takes for a source whose icon file is missing.
 2. **The client's real production build**, because it is the only thing that
    compiles the Tailwind these components' class strings refer to.
 3. **A stable stylesheet name.** Vite content-hashes the real one and

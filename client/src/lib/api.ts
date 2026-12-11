@@ -5,7 +5,7 @@
  * and behind a reverse proxy on a custom domain.
  */
 
-import type { NowPlaying, SongLibrary } from '@shared/types'
+import type { NowPlaying, SongLibrary, SourceIconOverrides } from '@shared/types'
 import { mockArtUrl } from '../mock/art'
 
 /**
@@ -35,6 +35,11 @@ async function getJson<T>(path: string): Promise<T> {
 
 export function fetchLibrary(): Promise<SongLibrary> {
   return getJson<SongLibrary>('/api/songs')
+}
+
+/** The player's `custom/icons` folder. See `lib/sources.ts`. */
+export function fetchSourceIconOverrides(): Promise<SourceIconOverrides> {
+  return getJson<SourceIconOverrides>('/api/source-icons')
 }
 
 // `POST /api/songs/reload` deliberately has no client binding. The server

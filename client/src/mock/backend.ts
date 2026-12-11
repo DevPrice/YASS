@@ -1,14 +1,15 @@
 /**
  * The demo's stand-in server, running inside the page.
  *
- * The client talks to exactly four things: `GET /api/songs`, `GET
- * /api/now-playing`, the `GET /api/events` SSE stream, and the art routes. This
- * module answers the first three by replacing `fetch` and `EventSource` on the
- * window, and `lib/api.ts` handles the fourth by pointing at a generated data
- * URI instead of a URL. **Nothing in the app knows the difference**, which is
- * the whole reason it is done at this seam: the demo exercises the real hooks,
- * the real reconnection handling and the real components rather than a second
- * copy of them wired to fixtures.
+ * The client talks to exactly four things: `GET /api/songs` with `GET
+ * /api/source-icons` beside it, `GET /api/now-playing`, the `GET /api/events`
+ * SSE stream, and the art routes. This module answers the first three by
+ * replacing `fetch` and `EventSource` on the window — the demo has no custom
+ * icons, so the second answers empty — and `lib/api.ts` handles the fourth by
+ * pointing at a generated data URI instead of a URL. **Nothing in the app knows
+ * the difference**, which is the whole reason it is done at this seam: the demo
+ * exercises the real hooks, the real reconnection handling and the real
+ * components rather than a second copy of them wired to fixtures.
  *
  * ## Why the now-playing feed moves
  *
@@ -248,6 +249,7 @@ function installFetch(): void {
     const route = path.slice(path.indexOf('/api/') + 4)
 
     if (route === '/songs') return json(getLibrary())
+    if (route === '/source-icons') return json({ index: null, icons: {}, loose: [] })
     if (route === '/now-playing') return json(nowPlaying)
 
     /*

@@ -14,8 +14,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { LibraryMeta, SongLibrary } from '@shared/types'
-import { fetchLibrary } from './api'
+import { fetchLibrary, fetchSourceIconOverrides } from './api'
 import { onServerEvent } from './events'
+import { applySourceOverrides } from './sources'
 
 export interface LibraryState {
   library: SongLibrary | null
@@ -35,7 +36,14 @@ export function useLibrary(): LibraryState {
     setError(null)
 
     try {
-      setLibrary(await fetchLibrary())
+      const [next, overrides] = await Promise.all([
+        fetchLibrary(),
+        // A failure here keeps the last overrides rather than failing the
+        // library: the bundled registry still names every source without them.
+        fetchSourceIconOverrides().catch(() => undefined),
+      ])
+      if (overrides !== undefined) applySourceOverrides(overrides)
+      setLibrary(next)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

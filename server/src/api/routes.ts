@@ -261,6 +261,35 @@ export function createApiRoutes(state: AppState, binding: Binding): Hono {
     })
   })
 
+  // --- Source icons ---------------------------------------------------------
+
+  /**
+   * The player's `custom/icons` overrides, unresolved. See `core/sourceIcons.ts`.
+   *
+   * Apart from `/songs` so that editing an icon does not re-send four thousand
+   * songs; the client asks for both on every library event.
+   */
+  api.get('/source-icons', (c) => {
+    const etag = `W/"source-icons-${state.sourceIcons.fingerprint}"`
+    if (c.req.header('if-none-match') === etag) {
+      return c.body(null, 304)
+    }
+
+    c.header('ETag', etag)
+    c.header('Cache-Control', 'no-cache')
+    return c.json(state.sourceIcons.overrides)
+  })
+
+  /** One override's bytes, named by their digest, so `immutable` is true. */
+  api.get('/source-icons/:digest', (c) => {
+    const bytes = state.sourceIcons.files.get(c.req.param('digest'))
+    if (bytes === undefined) return c.body(null, 404)
+
+    c.header('Content-Type', 'image/png')
+    c.header('Cache-Control', 'private, max-age=31536000, immutable')
+    return c.body(new Uint8Array(bytes))
+  })
+
   // --- Album art ----------------------------------------------------------
 
   /**

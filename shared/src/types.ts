@@ -185,6 +185,36 @@ export interface SongLibrary {
 }
 
 /**
+ * One source in an OpenSource `index.json`, the shape YARG deserializes.
+ *
+ * `ids` are matched case-insensitively; `icon` is a PNG's name without the
+ * extension. See `vendor/opensource/README.md`.
+ */
+export interface SourceRegistryEntry {
+  ids: string[]
+  names: Record<string, string>
+  icon: string
+  type: string
+}
+
+/**
+ * What `GET /api/source-icons` returns: the player's own `custom/icons` folder
+ * in their YARG data directory, as raw material for `client/src/lib/sourceTable.ts`,
+ * which layers it over the registry the client ships with.
+ *
+ * Sent unresolved because the precedence rules need the bundled registry, and
+ * only the client has that.
+ */
+export interface SourceIconOverrides {
+  /** The folder's `index.json`, or null when there is none. Present but unreadable is `[]`. */
+  index: SourceRegistryEntry[] | null
+  /** Top-level PNGs: lowercased name without `.png` → URL. */
+  icons: Record<string, string>
+  /** Every PNG's name without `.png`, subfolders included, top level first. */
+  loose: string[]
+}
+
+/**
  * One address this machine can be reached at, and whether it is worth reading
  * out loud.
  *

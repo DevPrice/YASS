@@ -189,6 +189,11 @@ app's outbound requests to the two a person asked for and stays clear of GitHub'
   block form with two `@slot`s — `@custom-variant x (@media A, B)` parses and then
   matches nothing. `SHORT_QUERY` in `lib/useMediaQuery.ts` is the same 500px for the
   three decisions JavaScript has to make before paint.
+- **Source badges are YARG's, overrides included.** OpenSource is baked in from
+  `vendor/opensource`; the player's `<yargDataDir>/custom/icons` arrives from
+  `GET /api/source-icons` (`server/src/core/sourceIcons.ts`, watched). The rules
+  combining them are a port of `SongSources.cs` in `client/src/lib/sourceTable.ts`,
+  quirks and all. An id nobody claims is `$DEFAULT$`, never a YASS-made fallback.
 - **`client/src/mock/` is the demo build only.** `vite.config.ts` defines
   `import.meta.env.VITE_MOCK` as a literal `false` outside mock mode, so Rollup removes it
   and every module it was the only reference to. Verify with `npm run build` then grep

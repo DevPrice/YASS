@@ -41,7 +41,7 @@ export default defineConfig({
        * whole, so all 240 source names still resolve exactly as they do in the
        * app, and carries only the `base/` icons. An `extra/` source therefore
        * renders its real name with no glyph, which is the same graceful path
-       * `resolveSource` already takes for an id it has never seen.
+       * `resolveSource` already takes for a source whose icon file is missing.
        *
        * Built by `.design-sync/mirror-opensource.mjs`.
        */

@@ -18,7 +18,13 @@ import {
   type YargSettings,
 } from './core/yargSettings.js'
 import { fetchFfmpeg } from './media/ffmpeg.js'
-import { songCachePath, yargSettingsPath } from './core/paths.js'
+import { customIconsDir, songCachePath, yargSettingsPath } from './core/paths.js'
+import {
+  loadSourceIcons,
+  NO_SOURCE_ICONS,
+  SourceIconsWatcher,
+  type LoadedSourceIcons,
+} from './core/sourceIcons.js'
 import { buildChartIndex, ChartIndex, type ChartIndexMeta } from './media/index.js'
 import type { PreviewMix } from './media/preview.js'
 import { MediaService } from './media/service.js'
@@ -77,6 +83,11 @@ export class AppState {
    * rewrites nothing else — the cache watcher would never hear of it.
    */
   #yargSettingsWatcher: FileWatcher
+  /** The player's `custom/icons`, which YARG reads ahead of OpenSource. */
+  #sourceIcons: LoadedSourceIcons = NO_SOURCE_ICONS
+  /** Generation-counted like library reloads, for the same reason. */
+  #sourceIconsGeneration = 0
+  #sourceIconsWatcher: SourceIconsWatcher
   /** Serialises index rebuilds so a burst of events can't start three. */
   #indexing: Promise<ChartIndexMeta> | null = null
   /** Art and preview generation, caching and concurrency. */
@@ -112,6 +123,9 @@ export class AppState {
       getPath: () => songCachePath(this.#effective.yargDataDir),
       onChange: async () => {
         await this.reloadLibrary()
+        // YARG creates `custom/icons` at startup, which is also when it writes
+        // the cache, so this is where a folder that was missing gets noticed.
+        await this.reloadSourceIcons()
         await this.rebuildChartIndex()
       },
       onError: (error) => {
@@ -135,11 +149,23 @@ export class AppState {
         console.error('[yass] YARG settings watch:', error)
       },
     })
+
+    this.#sourceIconsWatcher = new SourceIconsWatcher({
+      getDir: () => {
+        const dir = this.#effective.yargDataDir
+        return dir ? customIconsDir(dir) : ''
+      },
+      onChange: () => this.reloadSourceIcons(),
+      onError: (error) => {
+        console.error('[yass] source icons watch:', error)
+      },
+    })
   }
 
   static async create(): Promise<AppState> {
     const state = new AppState(await loadStoredSettings())
     await state.reloadLibrary()
+    await state.reloadSourceIcons()
     await state.#watcher.start()
     await state.#cacheWatcher.start()
     await state.#yargSettingsWatcher.start()
@@ -260,6 +286,29 @@ export class AppState {
 
   get library(): SongLibrary {
     return this.#library
+  }
+
+  get sourceIcons(): LoadedSourceIcons {
+    return this.#sourceIcons
+  }
+
+  /**
+   * Re-read `custom/icons` and follow the watcher to it.
+   *
+   * Announced on the library event when anything moved: the client fetches the
+   * overrides beside the song list, and refetches both on that event.
+   */
+  async reloadSourceIcons(): Promise<void> {
+    const generation = ++this.#sourceIconsGeneration
+    const dir = this.#effective.yargDataDir
+    this.#sourceIconsWatcher.start()
+
+    const loaded = await loadSourceIcons(dir ? customIconsDir(dir) : '')
+    if (generation !== this.#sourceIconsGeneration) return
+    if (loaded.fingerprint === this.#sourceIcons.fingerprint) return
+
+    this.#sourceIcons = loaded
+    this.#publishLibrary()
   }
 
   /** The YARG settings the current library was built with. */
@@ -431,6 +480,7 @@ export class AppState {
     // behind it.
     if (this.#effective.yargDataDir !== previousDataDir) {
       await this.reloadLibrary()
+      await this.reloadSourceIcons()
       // Follow the files; the old directory is no longer interesting. All three
       // watchers are bound to a directory, so none can pick this up on its own
       // the way a path-reading poll could.
@@ -455,6 +505,7 @@ export class AppState {
     this.#watcher.stop()
     this.#cacheWatcher.stop()
     this.#yargSettingsWatcher.stop()
+    this.#sourceIconsWatcher.stop()
     this.#media.stopPrecompute()
     this.#venue.stop()
   }
