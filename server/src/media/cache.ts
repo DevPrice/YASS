@@ -94,6 +94,28 @@ export interface CacheEntryLayout {
    * see `PreviewMix` in `preview.ts`.
    */
   cleanVocals: boolean
+  /**
+   * The chart's own file name, a string written straight after an unpacked ini
+   * entry's format byte, and — for UltraStar charts only — a harmony chart name,
+   * its timestamp when there is one, and the folder's timestamp after the ini's.
+   * Added in `26_10_28_00`, when an UltraStar folder stopped meaning one
+   * `notes.txt` and started meaning any number of `Artist - Title.txt`.
+   *
+   * Head-of-entry fields rather than metadata, so they sit *before* the hash:
+   * miss them and the hash itself comes out of the wrong bytes.
+   */
+  chartFileName: boolean
+  /**
+   * `VideoLoop` as two bools, has-value then value, rather than one. Added in
+   * `26_11_30_00`, which made it nullable. Every scalar after it moves a byte.
+   */
+  videoLoopIsOptional: boolean
+  /**
+   * `SixLaneKeys`, a 22nd `PartValues` between `SixFretCoopGuitar` and
+   * `FourLaneDrums`. Added in `26_12_01_01`. Every part after it moves two bytes,
+   * and so does everything after `AvailableParts`.
+   */
+  sixLaneKeys: boolean
 }
 
 /**
@@ -110,10 +132,10 @@ export interface CacheEntryLayout {
  * was verified by diffing every file under `Song/Cache/` and `Song/Entries/`
  * between its commit and the one before it, and accounting for every
  * serialization change up to and including `CleanVocals` — which is where
- * `readMetadata` stops. Across all seven, the head of every entry — relative
- * path, format byte, timestamps, then the hash — is byte-identical, as are the
- * group order, `AvailableParts`, the string-table count, the CON group's
- * `int32` type tag, and the three RBCON patch sections `readConMods` reads.
+ * `readMetadata` stops. Across all fourteen, the sng and CON entry heads, the
+ * group order, the string-table count, the CON group's `int32` type tag and the
+ * three RBCON patch sections `readConMods` reads are byte-identical. The
+ * unpacked ini head and `AvailableParts` are not; the flags say where.
  *
  * | Version       | YARG commit                                             | In the read region                |
  * |---------------|---------------------------------------------------------|-----------------------------------|
@@ -124,6 +146,13 @@ export interface CacheEntryLayout {
  * | `26_09_04_00` | `b9be7bb1` "Parse 6f credit tags from ini and save …"    | — `Charter*` strings, in the tail |
  * | `26_09_29_00` | `65e4fc99` "Parse Date Released and Vocalist Gender …"   | — `ReleaseDate`, in the tail      |
  * | `26_10_14_00` | `4296134d` "Increase song cache version"                 | — none; a rescan for `yarg_guid`  |
+ * | `26_10_28_00` | `2f3900cf` "fix(ultrastar): Properly follow Ultrastar …" | **chart file name, in the ini head** |
+ * | `26_11_30_00` | `a2f7b5cf` "Keep video_loop = 0 apart from a missing …"  | **`VideoLoop` becomes two bools** |
+ * | `26_12_01_00` | `b80c3e68` "fix `tuning_offset_cents` caching (#475)"    | — `TuningOffsetCents`, in the tail |
+ * | `26_12_01_01` | `21cc3f5d` "PART KEYS GHL and [GHLKeys] chart support …" | **`SixLaneKeys`, in `AvailableParts`** |
+ * | `26_12_04_00` | `49efdf6b` "Use correct diff maps for DTA (#519)"        | — none; CON tiers recomputed      |
+ * | `26_12_05_00` | `342804f7` "Show Beginner for 6F midi songs (#518)"      | — none; six-fret parts rescanned  |
+ * | `26_12_05_01` | `7d309377` "Add Party Vocals sessions and replay …"      | — none; harmony parts rescanned   |
  *
  * `26_10_14_00` moved no bytes at all. `26_08_21_00` began writing `YargGuid`,
  * but YARG's ini reader drops any key it has no outline for, so from a song.ini
@@ -148,17 +177,48 @@ export interface CacheEntryLayout {
  * `CACHE_VERSION` is a manual step, so a stamp covers every commit up to the
  * next bump. `5fb1ed22` landed under `26_08_21_00` and touched five entry
  * files; it happened to change only background selection, but nothing in
- * YARG's process guarantees that.
+ * YARG's process guarantees that. And sometimes it does not hold: `f84dd017`
+ * landed under `26_12_04_00` and appended a timestamp to every entry, so that
+ * one stamp covers two layouts. Both differ only in the tail, which is why it
+ * can stay on this list.
  */
-export const SUPPORTED_CACHE_VERSIONS: ReadonlyMap<number, CacheEntryLayout> = new Map([
-  [26_04_28_00, { yargGuid: false, cleanVocals: false }],
-  [26_07_23_00, { yargGuid: false, cleanVocals: false }],
-  [26_08_12_00, { yargGuid: false, cleanVocals: true }],
-  [26_08_21_00, { yargGuid: true, cleanVocals: true }],
-  [26_09_04_00, { yargGuid: true, cleanVocals: true }],
-  [26_09_29_00, { yargGuid: true, cleanVocals: true }],
-  [26_10_14_00, { yargGuid: true, cleanVocals: true }],
+export const SUPPORTED_CACHE_VERSIONS: ReadonlyMap<number, CacheEntryLayout> = accumulateLayouts([
+  [26_04_28_00, {}],
+  [26_07_23_00, {}],
+  [26_08_12_00, { cleanVocals: true }],
+  [26_08_21_00, { yargGuid: true }],
+  [26_09_04_00, {}],
+  [26_09_29_00, {}],
+  [26_10_14_00, {}],
+  [26_10_28_00, { chartFileName: true }],
+  [26_11_30_00, { videoLoopIsOptional: true }],
+  [26_12_01_00, {}],
+  [26_12_01_01, { sixLaneKeys: true }],
+  [26_12_04_00, {}],
+  [26_12_05_00, {}],
+  [26_12_05_01, {}],
 ])
+
+/** Each row names only what its version changed; everything else carries forward. */
+function accumulateLayouts(
+  changes: readonly [number, Partial<CacheEntryLayout>][],
+): Map<number, CacheEntryLayout> {
+  const layouts = new Map<number, CacheEntryLayout>()
+  let layout: CacheEntryLayout = {
+    yargGuid: false,
+    cleanVocals: false,
+    chartFileName: false,
+    videoLoopIsOptional: false,
+    sixLaneKeys: false,
+  }
+
+  for (const [version, change] of changes) {
+    layout = { ...layout, ...change }
+    layouts.set(version, layout)
+  }
+
+  return layouts
+}
 
 /** 20 bytes of SHA-1, written raw by `HashWrapper.Serialize`. */
 const HASH_BYTES = 20
@@ -167,6 +227,9 @@ const HASH_BYTES = 20
 const CON_TYPE_PACKED = 0
 const CON_TYPE_UNPACKED_CON = 1
 const CON_TYPE_UNPACKED_PKG = 2
+
+/** `ChartFormat.UltraStar`, as the unpacked ini entry's format byte. */
+const CHART_FORMAT_ULTRASTAR = 3
 
 const TICKS_MASK = 0x3fff_ffff_ffff_ffffn
 const TICKS_AT_UNIX_EPOCH = 621_355_968_000_000_000n
@@ -178,9 +241,10 @@ const STRING_TABLE_COUNT = 9
 /**
  * `AvailableParts`, field by field, in declaration order.
  *
- * This array *is* the layout: the struct is 21 `PartValues` written as one
+ * This array *is* the layout: the struct is 22 `PartValues` written as one
  * `sizeof`'d blob, so position is the only thing identifying a part. Do not
- * reorder it. Names are YARG's own rather than this app's instrument keys —
+ * reorder it. `sixLaneKeys` is the one part older layouts lack — see
+ * `CacheEntryLayout`. Names are YARG's own rather than this app's instrument keys —
  * `core/library.ts` does that mapping, and keeping the two vocabularies apart
  * is what lets this file stay a literal reading of the format.
  */
@@ -195,6 +259,7 @@ const PART_NAMES = [
   'sixFretBass',
   'sixFretRhythm',
   'sixFretCoopGuitar',
+  'sixLaneKeys',
   'fourLaneDrums',
   'proDrums',
   'fiveLaneDrums',
@@ -505,16 +570,17 @@ function pick(table: readonly string[], index: number, what: string): string {
  * ## Why this is safe to read, when the ~90 fields after it are not
  *
  * The layout from the hash up to `CleanVocals` is almost all fixed-size: a
- * `sizeof`'d `AvailableParts`, nine string-table indices, two bools, four
+ * `sizeof`'d `AvailableParts`, nine string-table indices, a few bools, four
  * `int32`s, two `int64`s, a `uint32` and a last bool. Nothing in it is parsed
- * conditionally, so nothing here depends on having correctly interpreted
- * anything before it.
+ * conditionally on the data, so nothing here depends on having correctly
+ * interpreted anything before it.
  *
- * The one exception is `YargGuid`, a string `26_08_21_00` inserted after the
- * `Source` index, which is why `layout` exists — see `CacheEntryLayout`. Note
- * what that costs: the guid's own length prefix keeps *this* function honest,
- * but only because the version told us to expect it. A version whose layout was
- * guessed would read a length byte out of `IsMaster` and wander.
+ * It is conditional on the version, though, which is why `layout` exists — see
+ * `CacheEntryLayout`. `YargGuid` is the variable-length exception, a string
+ * `26_08_21_00` inserted after the `Source` index. Note what that costs: the
+ * guid's own length prefix keeps *this* function honest, but only because the
+ * version told us to expect it. A version whose layout was guessed would read a
+ * length byte out of `IsMaster` and wander.
  *
  * This still stops at `CleanVocals` — `SongRating` on older versions — rather
  * than going further, and the entry's own length prefix skips the rest.
@@ -530,6 +596,11 @@ function readMetadata(
 ): CacheSongMeta {
   const parts = {} as Record<PartName, PartValue>
   for (const part of PART_NAMES) {
+    if (part === 'sixLaneKeys' && !layout.sixLaneKeys) {
+      parts[part] = { subTracks: 0, intensity: -1 }
+      continue
+    }
+
     // Order matters twice over: across the array, and within the pair.
     const subTracks = entry.u8()
     parts[part] = { subTracks, intensity: entry.i8() }
@@ -551,7 +622,7 @@ function readMetadata(
   if (layout.yargGuid) entry.string()
 
   const isMaster = entry.bool()
-  entry.skip(1) // VideoLoop
+  entry.skip(layout.videoLoopIsOptional ? 2 : 1) // VideoLoop
 
   const albumTrack = entry.i32()
   entry.skip(4) // PlaylistTrack
@@ -596,14 +667,21 @@ function readIniGroup(
 ): void {
   const directory = normalize(group.string())
 
-  // Unpacked: string relativePath, byte chartFormat, int64 chartLastWrite,
-  // bool hasIniLastWrite [+ int64], then the metadata block opening with the hash.
+  // Unpacked: string relativePath, byte chartFormat, [string chartFileName,]
+  // int64 chartLastWrite, bool hasIniLastWrite [+ int64], [the UltraStar fields,]
+  // then the metadata block opening with the hash.
   for (const entry of group.loop()) {
     const relative = entry.string()
-    entry.skip(1)
+    const format = entry.u8()
+    if (layout.chartFileName) entry.string()
     // The chart's time and not the ini's, as in `IniBase.GetLastWriteTime`.
     const lastWrite = entry.dateTime()
     if (entry.bool()) entry.skip(8)
+    if (layout.chartFileName && format === CHART_FORMAT_ULTRASTAR) {
+      // A duet merged into this chart: its name, and its time only when named.
+      if (entry.string() !== '') entry.skip(8)
+      entry.skip(8) // the folder's last write
+    }
 
     const path = resolveRelative(directory, relative)
     if (path === null) continue

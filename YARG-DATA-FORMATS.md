@@ -359,7 +359,7 @@ Settings entry points are `ExportSongsJson`, `ExportSongsText`, `ExportSongsCsv`
 
 | Format | Has hash? | Per-instrument difficulty? | Automatic? | Verdict |
 |---|---|---|---|---|
-| `songcache.bin` (§9) | **Yes** | **Yes** (all 21) | **Yes** | **Best, if you accept a version check** |
+| `songcache.bin` (§9) | **Yes** | **Yes** (all 22) | **Yes** | **Best, if you accept a version check** |
 | CSV | **Yes** | **Yes** (all 21) | No | Best of the exports |
 | HTML (web browser) | No | Aggregated to 5 slots | No | Good if you want compact data |
 | JSON (Ouvert) | No | Bitmask, 10 instruments | No | Legacy; avoid |
@@ -624,9 +624,11 @@ them from `YARG.Core` if you need the ints.
    the only source with chart paths and track numbers. Pin an allowlist of verified
    `CACHE_VERSION` stamps, read no further than `SongRating` and let the entry's
    length prefix skip the rest, and have something to fall back on. Note that the
-   run up to `SongRating` is *nearly* fixed-size but not entirely: `26_08_21_00`
-   put a `YargGuid` string in the middle of it. Use the **CSV export** (§4.2) if you
-   would rather have a stable format than an automatic one.
+   run up to `SongRating` is *nearly* fixed-size but not stable: `26_08_21_00` put a
+   `YargGuid` string in the middle of it, `26_11_30_00` made `VideoLoop` two bytes,
+   `26_12_01_01` added a 22nd part to `AvailableParts`, and `26_10_28_00` added a
+   chart file name to the unpacked ini entry's head, before the hash. Use the **CSV
+   export** (§4.2) if you would rather have a stable format than an automatic one.
 10. Guard `YearAsNumber == 2147483647` and difficulty `-1` sentinels. From the cache,
     also guard `AlbumTrack == 2147483647`, and read *both* bytes of a `PartValues` —
     `subTracks == 0` is an absent instrument, which is not the same fact as an
@@ -704,6 +706,8 @@ Three traps worth naming:
 - Bumping `CACHE_VERSION` is a manual step in YARG, so **a commit can change
   serialization without touching the stamp**. Diff to the head of `master`, not just
   to the commit that moved the constant, before deciding a stamp means one layout.
+  It has happened: `f84dd017` appended a timestamp to every entry under
+  `26_12_04_00`, so that stamp covers two layouts, which differ only in the tail.
 
 - The DTA node name and the `subName` are **different strings** and both are stored. Most
   packages use the same value for both; at least one in a 4,000-song library does not,

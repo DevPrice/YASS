@@ -135,26 +135,36 @@ const HASH_B = '00112233445566778899AABBCCDDEEFF00112233'
 /** YARG's "unset" sentinel for numeric metadata. */
 const INT_MAX = 2147483647
 
-/** Field positions in `AvailableParts`, which is a blob with no field names. */
-const PART_COUNT = 21
+/**
+ * Field positions in the newest `AvailableParts`, which is a blob with no field
+ * names. Layouts without `SixLaneKeys` lack that slot, and every part after it
+ * sits one position earlier.
+ */
+const PART_COUNT = 22
 const BAND = 0
 const FIVE_FRET_GUITAR = 1
-const LEAD_VOCALS = 19
-const HARMONY_VOCALS = 20
+const SIX_LANE_KEYS = 10
+const LEAD_VOCALS = 20
+const HARMONY_VOCALS = 21
 
 /**
- * The 42-byte `AvailableParts` struct: 21 × (`byte subTracks`, `sbyte intensity`).
+ * The `AvailableParts` struct: 22 × (`byte subTracks`, `sbyte intensity`), or
+ * 21 for a layout that predates `SixLaneKeys`.
  *
  * Defaults to every part absent and untiered, which is `PartValues.Default`.
  */
-function availableParts(overrides: Record<number, [number, number]> = {}): Buffer {
-  const buffer = Buffer.alloc(PART_COUNT * 2)
+function availableParts(
+  layout: CacheEntryLayout,
+  overrides: Record<number, [number, number]> = {},
+): Buffer {
+  const parts = Array.from({ length: PART_COUNT }, (_, i): [number, number] => overrides[i] ?? [0, -1])
+  if (!layout.sixLaneKeys) parts.splice(SIX_LANE_KEYS, 1)
 
-  for (let i = 0; i < PART_COUNT; i++) {
-    const [subTracks, intensity] = overrides[i] ?? [0, -1]
+  const buffer = Buffer.alloc(parts.length * 2)
+  parts.forEach(([subTracks, intensity], i) => {
     buffer.writeUInt8(subTracks, i * 2)
     buffer.writeInt8(intensity, i * 2 + 1)
-  }
+  })
 
   return buffer
 }
@@ -189,7 +199,8 @@ const YARG_GUID = 'fixture-guid'
  * for the ~70 fields — venue hints, links, credits — it must never read.
  *
  * Takes a layout because the run is not the same shape in every supported
- * version: `26_08_21_00` put `YargGuid` in the middle of it, and `26_08_12_00`
+ * version: `26_08_21_00` put `YargGuid` in the middle of it, `26_11_30_00`
+ * doubled `VideoLoop`, `26_12_01_01` grew `AvailableParts`, and `26_08_12_00`
  * added `CleanVocals` at the end. The junk starts with a non-zero byte, so a
  * reader that took it for `CleanVocals` on an older version reads `true`.
  */
@@ -197,11 +208,13 @@ function metadata(layout: CacheEntryLayout, options: MetadataOptions = {}): Buff
   const indices = options.indices ?? [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
   return Buffer.concat([
-    availableParts(options.parts),
+    availableParts(layout, options.parts),
     ...indices.map(int32),
     ...(layout.yargGuid ? [dotnetString(YARG_GUID)] : []),
     Buffer.from([options.isMaster === false ? 0 : 1]),
-    Buffer.from([0]), // VideoLoop
+    // VideoLoop: "set, to false" where it is nullable, which is a non-zero byte
+    // a reader skipping only one would take for the low byte of `AlbumTrack`.
+    Buffer.from(layout.videoLoopIsOptional ? [1, 0] : [0]),
     int32(options.albumTrack ?? INT_MAX),
     int32(0), // PlaylistTrack
     int64(options.lengthMs ?? 0n),
@@ -254,6 +267,36 @@ const CACHE_VERSIONS = [...SUPPORTED_CACHE_VERSIONS.keys()]
 const BASE_VERSION = CACHE_VERSIONS[0]!
 const CLEAN_VOCALS_VERSION = 26_08_12_00
 const GUID_VERSION = 26_08_21_00
+const CHART_FILE_NAME_VERSION = 26_10_28_00
+const SIX_LANE_KEYS_VERSION = 26_12_01_01
+
+interface CachePatches {
+  /** An update section whose count promises more than its slice holds. */
+  corruptUpdate?: boolean
+  /** Make the unpacked chart an UltraStar one, alone or merged with a duet. */
+  ultraStar?: 'solo' | 'duet'
+  /** The unpacked chart's `SixLaneKeys`, on the layouts that have the slot. */
+  sixLaneKeys?: [number, number]
+}
+
+/** The unpacked chart's format byte and file name, and what UltraStar adds. */
+function chartFileFields(layout: CacheEntryLayout, ultraStar: CachePatches['ultraStar']) {
+  const format = ultraStar ? 3 : 0
+  const name = ultraStar ? 'Some Artist - Some Song.txt' : 'notes.mid'
+
+  return {
+    head: [Buffer.from([format]), ...(layout.chartFileName ? [dotnetString(name)] : [])],
+    afterTimestamps:
+      layout.chartFileName && ultraStar
+        ? [
+            ...(ultraStar === 'duet'
+              ? [dotnetString('Some Artist - Some Song (Duet).txt'), dotnetDate(INI_WRITTEN, 'local')]
+              : [dotnetString('')]),
+            dotnetDate(INI_WRITTEN, 'local'), // the folder
+          ]
+        : [],
+  }
+}
 
 /**
  * A minimal but structurally faithful cache file.
@@ -264,8 +307,8 @@ const GUID_VERSION = 26_08_21_00
  * passed in. Building a file whose bytes disagree with its own version stamp
  * would test nothing the parser will ever see.
  */
-function buildCacheFile(version: number, patches: { corruptUpdate?: boolean } = {}): Buffer {
-  const layout = SUPPORTED_CACHE_VERSIONS.get(version) ?? { yargGuid: false, cleanVocals: false }
+function buildCacheFile(version: number, patches: CachePatches = {}): Buffer {
+  const layout = SUPPORTED_CACHE_VERSIONS.get(version) ?? SUPPORTED_CACHE_VERSIONS.get(BASE_VERSION)!
 
   const stringTables = Buffer.concat(
     STRING_TABLES.map((table) =>
@@ -273,11 +316,13 @@ function buildCacheFile(version: number, patches: { corruptUpdate?: boolean } = 
     ),
   )
 
+  const chartFile = chartFileFields(layout, patches.ultraStar)
   const iniEntry = Buffer.concat([
     dotnetString('Some Artist - Some Song'),
-    Buffer.from([0]), // chart format
+    ...chartFile.head,
     dotnetDate(INI_WRITTEN, 'local'), // chart last write
     Buffer.from([0]), // no song.ini timestamp
+    ...chartFile.afterTimestamps,
     Buffer.from(HASH_A, 'hex'),
     metadata(layout, {
       indices: [0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -290,6 +335,7 @@ function buildCacheFile(version: number, patches: { corruptUpdate?: boolean } = 
         [FIVE_FRET_GUITAR]: [31, 2],
         // Two harmony voices charted, which is what `VocalsCount` reads.
         [HARMONY_VOCALS]: [0b011, 0],
+        [SIX_LANE_KEYS]: patches.sixLaneKeys ?? [0, -1],
       },
     }),
   ])
@@ -510,6 +556,42 @@ describe('songcache.bin', () => {
 
     const [misread] = parseSongCache(guided).songs
     assert.notEqual(misread?.meta.lengthMs, 197_500)
+  })
+
+  it('reads the same songs from every layout since CleanVocals', () => {
+    // Each layout change after it — the chart file name, the second `VideoLoop`
+    // byte, the `SixLaneKeys` slot — moves something this reader reads, and
+    // none of them throws when missed. The hash, the parts and the scalars all
+    // have to come out the same.
+    const reference = parseSongCache(buildCacheFile(CLEAN_VOCALS_VERSION)).songs
+
+    for (const version of CACHE_VERSIONS.filter((v) => v >= CLEAN_VOCALS_VERSION)) {
+      assert.deepEqual(parseSongCache(buildCacheFile(version)).songs, reference, `version ${version}`)
+    }
+  })
+
+  it('skips the UltraStar fields between the timestamps and the hash', () => {
+    // A duet's name is followed by its timestamp only when it is non-empty, so
+    // both shapes are exercised: missing either one misplaces the hash.
+    for (const version of CACHE_VERSIONS.filter((v) => v >= CHART_FILE_NAME_VERSION)) {
+      const plain = parseSongCache(buildCacheFile(version)).songs
+      for (const ultraStar of ['solo', 'duet'] as const) {
+        const { songs } = parseSongCache(buildCacheFile(version, { ultraStar }))
+        assert.deepEqual(songs, plain, `${ultraStar} at version ${version}`)
+      }
+    }
+  })
+
+  it('reads SixLaneKeys from the slot 26_12_01_01 inserted, and only there', () => {
+    const [ini] = parseSongCache(buildCacheFile(SIX_LANE_KEYS_VERSION, { sixLaneKeys: [15, 3] })).songs
+    assert.deepEqual(ini?.meta.parts.sixLaneKeys, { subTracks: 15, intensity: 3 })
+    // Its neighbours either side are still themselves.
+    assert.deepEqual(ini?.meta.parts.sixFretCoopGuitar, { subTracks: 0, intensity: -1 })
+    assert.deepEqual(ini?.meta.parts.fourLaneDrums, { subTracks: 0, intensity: -1 })
+    assert.deepEqual(ini?.meta.parts.harmonyVocals, { subTracks: 0b011, intensity: 0 })
+
+    const [older] = parseSongCache(buildCacheFile(CHART_FILE_NAME_VERSION)).songs
+    assert.deepEqual(older?.meta.parts.sixLaneKeys, { subTracks: 0, intensity: -1 })
   })
 
   it('refuses a relative path that escapes its group directory', () => {

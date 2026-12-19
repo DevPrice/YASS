@@ -24,6 +24,7 @@ import {
 } from './library.js'
 import { stripRichText } from './richtext.js'
 import { DEFAULT_YARG_SETTINGS } from './yargSettings.js'
+import { SUPPORTED_CACHE_VERSIONS } from '../media/cache.js'
 import type { CacheSong, CacheSongMeta, PartName, PartValue } from '../media/cache.js'
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../../fixtures')
@@ -45,6 +46,7 @@ function noParts(): Record<PartName, PartValue> {
     'sixFretBass',
     'sixFretRhythm',
     'sixFretCoopGuitar',
+    'sixLaneKeys',
     'fourLaneDrums',
     'proDrums',
     'fiveLaneDrums',
@@ -271,8 +273,8 @@ describe('library from cache entries', () => {
   it('lets the cache version, not the settings file, decide whether censorship exists', () => {
     const on = { ...DEFAULT_YARG_SETTINGS, censorMatureContent: true }
     const off = DEFAULT_YARG_SETTINGS
-    const old = { yargGuid: false, cleanVocals: false }
-    const current = { yargGuid: true, cleanVocals: true }
+    const old = SUPPORTED_CACHE_VERSIONS.get(26_07_23_00)!
+    const current = [...SUPPORTED_CACHE_VERSIONS.values()].at(-1)!
 
     // A YARG that predates censorship plays neither variant, whatever its
     // settings say — a settings file can outlive the build that wrote it.
