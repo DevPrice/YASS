@@ -52,9 +52,14 @@ export function createApiRoutes(state: AppState, binding: Binding): Hono {
    * bound address is the tray's own business and this sits beside `/settings`
    * in what it is for.
    */
-  api.get('/status', localOnly, (c) => {
+  api.get('/status', localOnly, async (c) => {
     c.header('Cache-Control', 'no-store')
 
+    // Asked here rather than read from the cache, which only fills when media
+    // work runs. That waits on the chart index, which can be a minutes-long disk
+    // scan, and once every thumbnail is on disk nothing else asks at all — so
+    // the tray offered a download for an ffmpeg that was on PATH all along.
+    await state.media.ffmpeg()
     const media = state.media.status
 
     const status: ServerStatus = {

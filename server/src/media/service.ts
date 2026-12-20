@@ -87,6 +87,7 @@ export class MediaService {
   #failures = new Map<string, number>()
 
   #ffmpeg: FfmpegInfo | null = null
+  #ffmpegSearch: Promise<FfmpegInfo | null> | null = null
   #ffmpegCheckedAt = 0
 
   #precomputing = false
@@ -115,25 +116,39 @@ export class MediaService {
    * A positive answer is kept for the life of the process — a binary does not
    * move out from under us. A negative one is re-checked on a timer, because
    * the tray's fetch is exactly the thing that changes it.
+   *
+   * Callers that arrive while a search is running join it. Answering them null
+   * instead would be wrong, not merely early: `precomputeArt` takes a null as
+   * "no ffmpeg" and skips the whole pass, and the status poll and the startup
+   * pass routinely land together.
    */
   async ffmpeg(): Promise<FfmpegInfo | null> {
     if (this.#ffmpeg !== null) return this.#ffmpeg
+    if (this.#ffmpegSearch !== null) return this.#ffmpegSearch
 
     const now = Date.now()
     if (now - this.#ffmpegCheckedAt < FFMPEG_RECHECK_MS) return null
     this.#ffmpegCheckedAt = now
 
-    this.#ffmpeg = await resolveFfmpeg()
-    if (this.#ffmpeg !== null) {
-      console.log(`[media] using ffmpeg at ${this.#ffmpeg.path} (${this.#ffmpeg.source})`)
-    }
+    const search = resolveFfmpeg().catch(() => null).then((found) => {
+      // An invalidation during the search makes this answer stale.
+      if (this.#ffmpegSearch !== search) return found
+      this.#ffmpegSearch = null
+      this.#ffmpeg = found
+      if (found !== null) {
+        console.log(`[media] using ffmpeg at ${found.path} (${found.source})`)
+      }
+      return found
+    })
+    this.#ffmpegSearch = search
 
-    return this.#ffmpeg
+    return search
   }
 
   /** Called after the tray installs ffmpeg, so the next request finds it. */
   invalidateFfmpeg(): void {
     this.#ffmpeg = null
+    this.#ffmpegSearch = null
     this.#ffmpegCheckedAt = 0
     this.#failures.clear()
   }
